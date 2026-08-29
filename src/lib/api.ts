@@ -15,6 +15,13 @@ const getAuthHeaders = (): HeadersInit => {
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
+// The backend wraps every response in an envelope: { data: <payload>, timeStamp: ... }.
+// This helper strips the envelope so callers read the payload directly.
+const unwrap = async <T>(res: Response): Promise<T> => {
+  const body = await res.json();
+  return body?.data ?? body;
+};
+
 // User info storage
 export const setUserInfo = (user: { id: number; username: string; name: string }) => {
   localStorage.setItem("user_info", JSON.stringify(user));
@@ -107,7 +114,7 @@ export const api = {
       throw new Error(error || "Login failed");
     }
 
-    return response.json();
+    return unwrap<LoginResponse>(response);
   },
 
   async signup(data: SignupRequest): Promise<AuthResponse> {
@@ -122,7 +129,7 @@ export const api = {
       throw new Error(error || "Signup failed");
     }
 
-    return response.json();
+    return unwrap<AuthResponse>(response);
   },
 
   async getFiles(projectId: string): Promise<FileNode[]> {
@@ -134,7 +141,7 @@ export const api = {
       throw new Error("Failed to fetch files");
     }
 
-    const data: FilesApiResponse = await response.json();
+    const data = await unwrap<FilesApiResponse>(response);
     return buildFileTree(data.files);
   },
 
@@ -146,7 +153,7 @@ export const api = {
       }
     );
 
-    const data = await response.json();
+    const data = await unwrap<{ content: string }>(response);
 
     if (!response.ok) {
       console.error(`Error fetching file: ${response.status} ${response.statusText}`);
@@ -166,7 +173,7 @@ export const api = {
       throw new Error("Deployment failed");
     }
 
-    return response.json();
+    return unwrap<DeployResponse>(response);
   },
 
   async getProjects(): Promise<ProjectSummaryResponse[]> {
@@ -178,7 +185,7 @@ export const api = {
       throw new Error("Failed to fetch projects");
     }
 
-    return response.json();
+    return unwrap<ProjectSummaryResponse[]>(response);
   },
 
   async createProject(name: string): Promise<ProjectSummaryResponse> {
@@ -192,7 +199,7 @@ export const api = {
       throw new Error("Failed to create project");
     }
 
-    return response.json();
+    return unwrap<ProjectSummaryResponse>(response);
   },
 
   async getProject(id: string): Promise<ProjectResponse> {
@@ -204,7 +211,7 @@ export const api = {
       throw new Error("Failed to fetch project");
     }
 
-    return response.json();
+    return unwrap<ProjectResponse>(response);
   },
 
   async updateProject(id: string, name: string): Promise<ProjectResponse> {
@@ -218,7 +225,7 @@ export const api = {
       throw new Error("Failed to update project");
     }
 
-    return response.json();
+    return unwrap<ProjectResponse>(response);
   },
 
   async deleteProject(id: string): Promise<void> {
@@ -253,7 +260,7 @@ export const api = {
       throw new Error("Failed to fetch project members");
     }
 
-    return response.json();
+    return unwrap<ProjectMember[]>(response);
   },
 
   async inviteMember(projectId: string, username: string, role: ProjectRole): Promise<void> {
@@ -301,7 +308,7 @@ export const api = {
       throw new Error("Failed to fetch chat history");
     }
 
-    return response.json();
+    return unwrap<ChatMessage[]>(response);
   },
 
   async streamChat(
@@ -359,10 +366,15 @@ export const api = {
               // 1. Send clean text to UI
               onChunk(content);
 
-              // 2. Accumulate for file parsing (Same as before)
+              // 2. Accumulate for file parsing
               fullContentBuffer += content;
-              // ... (rest of regex logic) ...
 
+              // 3. Extract complete <file path="...">content</file> blocks
+              const filePattern = /<file path="([^"]+)">([\s\S]*?)<\/file>/g;
+              let fileMatch;
+              while ((fileMatch = filePattern.exec(fullContentBuffer)) !== null) {
+                onFile(fileMatch[1], fileMatch[2]);
+              }
             } catch (e) {
               console.error("Failed to parse SSE JSON:", e);
             }
